@@ -1,6 +1,7 @@
 import tarfile
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from typing import Iterator
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
@@ -88,36 +89,6 @@ def Directory(
     return wrapped_gather
 
 
-class _ExtractedGroups(list):
-    """Groups of extracted files that keep their temporary directory alive."""
-
-    def __init__(self, groups, tmp_dir: tempfile.TemporaryDirectory):
-        super().__init__(groups)
-        self._tmp_dir = tmp_dir
-
-    def __getitem__(self, index):
-        result = super().__getitem__(index)
-        if isinstance(index, slice):
-            return _ExtractedGroups(result, self._tmp_dir)
-        return result
-
-    def __add__(self, other):
-        result = super().__add__(other)
-        return _ExtractedGroups(result, self._tmp_dir)
-
-    def __radd__(self, other):
-        result = other + list(self)
-        return _ExtractedGroups(result, self._tmp_dir)
-
-    def __mul__(self, count):
-        return _ExtractedGroups(super().__mul__(count), self._tmp_dir)
-
-    __rmul__ = __mul__
-
-    def copy(self):
-        return _ExtractedGroups(self, self._tmp_dir)
-
-
 def Tar(
     filter: Callable[[tarfile.TarInfo], bool] | None = None,
     group: Callable[[Path], str] | None = None,
@@ -128,7 +99,9 @@ def Tar(
             return cond and filter(member)
         return cond
 
-    def wrapped_gather(tarball: str | Path, recursive: bool = False) -> list:
+    def wrapped_gather(
+        tarball: str | Path, recursive: bool = False
+    ) -> Iterator[list[Path]]:
         path = norm_path(tarball)
         if path.is_dir():
             pattern = "**/*" if recursive else "*"
@@ -142,30 +115,32 @@ def Tar(
                 raise ValueError(f"Provided path {tarball} is not a tar ball")
             tars = [path]
 
-        tmp_dir = tempfile.TemporaryDirectory()
-        base_dir = Path(tmp_dir.name)
+        # Extract one tarball at a time. Its temporary directory stays alive
+        # while the consumer processes that tarball's groups.
+        for tar_path in tars:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                base_dir = Path(tmp_dir)
 
-        all_files = []
-        for tar in tars:
-            with tarfile.open(tar, "r") as tar:
-                files = [
-                    member
-                    for member in tar
-                    if (member.isfile() and wrapped_filter(member))
-                ]
-                tar.extractall(path=base_dir, members=files, filter="data")
+                with tarfile.open(tar_path, "r") as tar:
+                    members = [
+                        member
+                        for member in tar
+                        if (member.isfile() and wrapped_filter(member))
+                    ]
+                    tar.extractall(path=base_dir, members=members, filter="data")
 
-            all_files.extend([file for file in base_dir.glob("**/*") if file.is_file()])
+                files = [file for file in base_dir.glob("**/*") if file.is_file()]
 
-        # The group function assigns ids to files. To make two files go to the same
-        # group, assign the same id to them.
-        if group is not None:
-            grouped_samples = defaultdict(list)
-            for file in all_files:
-                grouped_samples[group(file)].append(file)
+                # The group function assigns ids to files. To make two files go
+                # to the same group, assign the same id to them.
+                if group is not None:
+                    grouped_samples = defaultdict(list)
+                    for file in files:
+                        grouped_samples[group(file)].append(file)
 
-            return _ExtractedGroups(grouped_samples.values(), tmp_dir)
-        return _ExtractedGroups(all_files, tmp_dir)
+                    yield from grouped_samples.values()
+                else:
+                    yield from ([file] for file in files)
 
     return wrapped_gather
 
@@ -178,32 +153,19 @@ def _clean_one_instance(clean_func: Callable, *args, **kwargs):
         return None, e
 
 
-def Cleaner(clean: Callable, target_type: type, num_workers: int = 0) -> Callable:
-    def wrapped_clean(groups: list) -> PipelineResult:
-        result = PipelineResult(target_type)
-
-        if num_workers > 1:
-            with ProcessPoolExecutor(max_workers=num_workers) as executor:
-                results = executor.map(
-                    partial(_clean_one_instance, clean),
-                    groups,
-                )
-
-                for group, (cleaned, error) in zip(groups, results):
-                    result.record(group, cleaned, error)
-        else:
-            for group in groups:
-                cleaned, error = _clean_one_instance(clean, group)
-                result.record(group, cleaned, error)
-
-        return result
+def Cleaner(clean: Callable, target_type: type) -> Callable:
+    def wrapped_clean(groups: list):
+        for group in groups:
+            cleaned, error = _clean_one_instance(clean, group)
+            if error is None and isinstance(cleaned, target_type):
+                yield cleaned
 
     return wrapped_clean
 
 
 def SinkDir(save: Callable) -> Callable:
     def wrapped_save(
-        obj: PipelineResult,
+        cleaned_stream: Iterable,
         directory: str | Path,
         instances_per_shard: int | None = None,
     ):
@@ -220,7 +182,7 @@ def SinkDir(save: Callable) -> Callable:
         else:
             working_directory = root
 
-        for instance in obj.successes:
+        for instance in cleaned_stream:
             if (instances_per_shard is not None) and written >= instances_per_shard:
                 shard_index += 1
                 written = 0
