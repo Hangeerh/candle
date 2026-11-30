@@ -122,37 +122,50 @@ def Tar(
     filter: Callable[[tarfile.TarInfo], bool] | None = None,
     group: Callable[[Path], str] | None = None,
 ) -> Callable:
-    def wrapped_filter(member) -> bool:
-        cond = (not is_macos_metadata(member.name)) and (not member.is_dir())
+    def wrapped_filter(member: tarfile.TarInfo) -> bool:
+        cond = (not is_macos_metadata(member.name)) and (not member.isdir())
         if filter is not None:
             return cond and filter(member)
         return cond
 
-    def wrapped_gather(tarball: str | Path) -> list:
-        tar = norm_path(tarball)
-        if not tar.is_file():
-            raise ValueError(f"{tarball} must be a file")
+    def wrapped_gather(tarball: str | Path, recursive: bool = False) -> list:
+        path = norm_path(tarball)
+        if path.is_dir():
+            pattern = "**/*" if recursive else "*"
+            tars = [
+                file
+                for file in path.glob(pattern)
+                if file.is_file() and tarfile.is_tarfile(file)
+            ]
+        else:
+            if not tarfile.is_tarfile(path):
+                raise ValueError(f"Provided path {tarball} is not a tar ball")
+            tars = [path]
 
         tmp_dir = tempfile.TemporaryDirectory()
         base_dir = Path(tmp_dir.name)
 
-        with tarfile.open(tar, "r") as tar:
-            files = [
-                member for member in tar if (member.isfile() and wrapped_filter(member))
-            ]
-            tar.extractall(path=base_dir, members=files, filter="data")
+        all_files = []
+        for tar in tars:
+            with tarfile.open(tar, "r") as tar:
+                files = [
+                    member
+                    for member in tar
+                    if (member.isfile() and wrapped_filter(member))
+                ]
+                tar.extractall(path=base_dir, members=files, filter="data")
 
-        files = [file for file in base_dir.glob("**/*") if file.is_file()]
+            all_files.extend([file for file in base_dir.glob("**/*") if file.is_file()])
 
         # The group function assigns ids to files. To make two files go to the same
         # group, assign the same id to them.
         if group is not None:
             grouped_samples = defaultdict(list)
-            for file in files:
+            for file in all_files:
                 grouped_samples[group(file)].append(file)
 
             return _ExtractedGroups(grouped_samples.values(), tmp_dir)
-        return _ExtractedGroups(files, tmp_dir)
+        return _ExtractedGroups(all_files, tmp_dir)
 
     return wrapped_gather
 
