@@ -1,5 +1,5 @@
 import tarfile
-from candle.utility.file import _norm_path, _is_macos_metadata, _is_valid_img_extension
+from candle.utility.file import norm_path, is_macos_metadata, is_valid_img_extension
 import shutil
 import torchvision
 import io
@@ -33,9 +33,9 @@ class ImageCollection:
             image: Path to the image to be added.
             attribute: Attributes attached to the image, for example labels, captions, etc.
         """
-        path = _norm_path(image)
+        path = norm_path(image)
 
-        if _is_macos_metadata(path) or not _is_valid_img_extension(path):
+        if is_macos_metadata(path) or not is_valid_img_extension(path):
             return
 
         self.images.append(Image(ImageSourceFile(path), attribute))
@@ -51,7 +51,7 @@ class ImageCollection:
             dir: The directory to add.
             recursive: Recurses subdirectories if True, don't if False.
         """
-        path = _norm_path(dir)
+        path = norm_path(dir)
 
         if not path.is_dir():
             raise RuntimeError("Provided path is not a directory")
@@ -59,7 +59,7 @@ class ImageCollection:
         grouped_samples = defaultdict(dict)
         pattern = "**/*" if recursive else "*"
         for file in path.glob(pattern):
-            if file.is_file() and not _is_macos_metadata(file):
+            if file.is_file() and not is_macos_metadata(file):
                 prefix = file.stem
                 ext = file.suffix.lower()
                 grouped_samples[prefix][ext] = file
@@ -85,7 +85,7 @@ class ImageCollection:
         Args:
             tar: The path to the tarball containing images.
         """
-        path = _norm_path(tar)
+        path = norm_path(tar)
 
         if not path.is_file():
             raise RuntimeError("Provided path is not a file")
@@ -103,7 +103,7 @@ class ImageCollection:
                     continue
 
                 member_path = Path(member.name)
-                if _is_macos_metadata(member_path):
+                if is_macos_metadata(member_path):
                     continue
 
                 ext = member_path.suffix.lower()
@@ -214,7 +214,7 @@ class ImageCollection:
             tar: If true, each shard will be a tarball. Otherwise each shard will be a
                 directory.
         """
-        ndir = _norm_path(dir)
+        ndir = norm_path(dir)
         ndir.mkdir(parents=True, exist_ok=True)
 
         kept_images = [img for img in self.images if img.keep]
@@ -233,7 +233,7 @@ class ImageCollection:
 
 class ImageSourceFile:
     def __init__(self, path: str | Path):
-        path = _norm_path(path)
+        path = norm_path(path)
         self.path = str(path)
         self.file_name = path.stem
         self.file_extens = path.suffix.lower()
@@ -280,8 +280,8 @@ class ImageSourceTar:
         path_in_tar: str,
         member: tarfile.TarInfo | None = None,
     ):
-        self.tarfile = str(_norm_path(tarfile))
-        path = _norm_path(path_in_tar)
+        self.tarfile = str(norm_path(tarfile))
+        path = norm_path(path_in_tar)
         self.path_in_tar = str(path)
         self.file_name = path.stem
         self.file_extens = path.suffix.lower()
@@ -378,7 +378,7 @@ class DirWriter:
         if shard_capacity is not None and shard_capacity < 1:
             raise ValueError("Cannot create shards with less than 1 element")
 
-        self.root = _norm_path(working_dir)
+        self.root = norm_path(working_dir)
 
         self.shard_capacity = shard_capacity
         self.shard_index = 0
@@ -412,7 +412,7 @@ class TarWriter:
         if shard_capacity is not None and shard_capacity < 1:
             raise ValueError("Cannot create shards with less than 1 element")
 
-        self.working_directory = _norm_path(working_directory)
+        self.working_directory = norm_path(working_directory)
 
         self.shard_capacity = shard_capacity
         self.shard_index = 0
@@ -458,7 +458,7 @@ class Image:
         self.key: ImageKey = self.source.make_key()
 
     def copy_to_dir(self, dir: str | Path):
-        dir = _norm_path(dir)
+        dir = norm_path(dir)
 
         name = self.source.file_name
         if self.new_name is not None:

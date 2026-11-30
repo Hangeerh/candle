@@ -4,7 +4,7 @@ from collections.abc import Callable
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
-from candle.utility.file import _norm_path, _is_macos_metadata
+from candle.utility.file import norm_path, is_macos_metadata
 from pathlib import Path
 
 __all__ = ["Directory", "Tar", "Cleaner", "SinkDir"]
@@ -63,7 +63,7 @@ def Directory(
     group: Callable[[Path], str] | None = None,
 ) -> Callable:
     def wrapped_gather(directory: str | Path, recursive: bool) -> list:
-        cwd = _norm_path(directory)
+        cwd = norm_path(directory)
         if not cwd.is_dir():
             raise ValueError(f"{directory} must be a directory")
 
@@ -123,13 +123,13 @@ def Tar(
     group: Callable[[Path], str] | None = None,
 ) -> Callable:
     def wrapped_filter(member) -> bool:
-        cond = (not _is_macos_metadata(member.name)) and (not member.is_dir())
+        cond = (not is_macos_metadata(member.name)) and (not member.is_dir())
         if filter is not None:
             return cond and filter(member)
         return cond
 
     def wrapped_gather(tarball: str | Path) -> list:
-        tar = _norm_path(tarball)
+        tar = norm_path(tarball)
         if not tar.is_file():
             raise ValueError(f"{tarball} must be a file")
 
@@ -194,7 +194,7 @@ def SinkDir(save: Callable) -> Callable:
         directory: str | Path,
         instances_per_shard: int | None = None,
     ):
-        root = _norm_path(directory)
+        root = norm_path(directory)
         root.mkdir(parents=True, exist_ok=True)
 
         shard_index = 0
