@@ -60,8 +60,8 @@ class PipelineResult:
 def Directory(
     filter: Callable[[Path], bool] | None = None,
     group: Callable[[Path], str] | None = None,
-) -> Callable:
-    def wrapped_gather(directory: str | Path, recursive: bool) -> list:
+) -> Callable[[str | Path, bool], Iterator[list[Path]]]:
+    def wrapped_gather(directory: str | Path, recursive: bool) -> Iterator[list[Path]]:
         cwd = norm_path(directory)
         if not cwd.is_dir():
             raise ValueError(f"{directory} must be a directory")
@@ -81,8 +81,9 @@ def Directory(
             for file in files:
                 grouped_samples[group(file)].append(file)
 
-            return [member for member in grouped_samples.values()]
-        return files
+            yield from grouped_samples.values()
+        else:
+            yield from ([f] for f in files)
 
     return wrapped_gather
 
@@ -90,7 +91,7 @@ def Directory(
 def Tar(
     filter: Callable[[tarfile.TarInfo], bool] | None = None,
     group: Callable[[Path], str] | None = None,
-) -> Callable:
+) -> Callable[[str | Path, bool], Iterator[list[Path]]]:
     def wrapped_filter(member: tarfile.TarInfo) -> bool:
         cond = (not is_macos_metadata(member.name)) and (not member.isdir())
         if filter is not None:
@@ -151,8 +152,8 @@ def _clean_one_instance(clean_func: Callable, *args, **kwargs):
         return None, e
 
 
-def Cleaner(clean: Callable, target_type: type) -> Callable:
-    def wrapped_clean(groups: list):
+def Cleaner(clean: Callable, target_type: type) -> Callable[[list], Iterator]:
+    def wrapped_clean(groups: list) -> Iterator:
         for group in groups:
             cleaned, error = _clean_one_instance(clean, group)
             if error is None and isinstance(cleaned, target_type):
@@ -161,7 +162,7 @@ def Cleaner(clean: Callable, target_type: type) -> Callable:
     return wrapped_clean
 
 
-def SinkDir(save: Callable) -> Callable:
+def SinkDir(save: Callable) -> Callable[[Iterable, str | Path, int | None], None]:
     def wrapped_save(
         cleaned_stream: Iterable,
         directory: str | Path,
