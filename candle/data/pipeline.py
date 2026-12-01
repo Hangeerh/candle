@@ -3,8 +3,6 @@ import tempfile
 from collections.abc import Callable, Iterable
 from typing import Iterator
 from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor
-from functools import partial
 from candle.utility.file import norm_path, is_macos_metadata
 from pathlib import Path
 
